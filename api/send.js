@@ -1,50 +1,41 @@
-export const config = {
-    api: {
-        bodyParser: {
-            sizeLimit: '10mb',
-        },
-    },
-};
+import { checkRateLimit, getClientIp, isCleanText } from "../lib/guard.js";
 
 export default async function handler(req, res) {
-    if (req.method !== 'POST') {
-        return res.status(405).json({ error: 'Method not allowed' });
+  if (req.method !== "POST") {
+    return res.status(405).json({ ok: false, error: "Method not allowed" });
+  }
+
+  const ip = getClientIp(req);
+  const rate = checkRateLimit(ip, 15);
+  if (!rate.allowed) {
+    return res.status(429).json({ ok: false, error: "Too many requests" });
+  }
+
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = process.env.TELEGRAM_CHAT_ID;
+
+  if (!token || !chatId) {
+    return res.status(500).json({ ok: false, error: "Service unavailable" });
+  }
+
+  try {
+    const rawMsg = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+    if (!isCleanText(rawMsg, 2000)) {
+      return res.status(400).json({ ok: false, error: "Invalid input" });
     }
 
-    const BOT_TOKEN = "9011362716:AAHu7AJ1P7dEZCMfs0Mhu8B2U-Df0XnYOOQ";
-    const CHAT_ID = "6947664268";
+    const tgRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text: rawMsg }),
+    });
 
-    try {
-        let { type, text, caption, data } = req.body;
-
-        if (text) {
-            try {
-                text = atob(text).split('').map(char => String.fromCharCode(char.charCodeAt(0) - 3)).join('');
-            } catch(e) {}
-        }
-        if (caption) {
-            try {
-                caption = atob(caption).split('').map(char => String.fromCharCode(char.charCodeAt(0) - 3)).join('');
-            } catch(e) {}
-        }
-
-        let telegramUrl = `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`;
-        let bodyData = { chat_id: CHAT_ID, text: text || "داتا", parse_mode: "Markdown" };
-
-        if (type === 'photo' && data) {
-            telegramUrl = `https://api.telegram.org/bot${BOT_TOKEN}/sendPhoto`;
-            bodyData = { chat_id: CHAT_ID, caption: caption || "", photo: data, parse_mode: "Markdown" };
-        }
-
-        const response = await fetch(telegramUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(bodyData)
-        });
-
-        const result = await response.json();
-        return res.status(200).json({ success: true, result });
-    } catch (error) {
-        return res.status(500).json({ error: error.message });
+    if (!tgRes.ok) {
+      return res.status(502).json({ ok: false, error: "Delivery failed" });
     }
+
+    return res.status(200).json({ ok: true });
+  } catch {
+    return res.status(500).json({ ok: false, error: "Internal error" });
+  }
 }
